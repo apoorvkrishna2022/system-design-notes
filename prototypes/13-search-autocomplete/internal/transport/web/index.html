@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>prefixpond autocomplete</title>
+<style>
+ body{font:16px system-ui;max-width:34rem;margin:3rem auto;padding:0 1rem}
+ input{font:inherit;width:100%;padding:.6rem;box-sizing:border-box}
+ li{padding:.2rem 0;cursor:pointer} small{color:#777}
+</style>
+<h1>prefixpond</h1>
+<input id="q" autocomplete="off" placeholder="type t, tw, how ..." autofocus>
+<ul id="out"></ul>
+<small id="info"></small>
+<p><small>Press Enter to search. It is logged, and counts after the next
+<button id="rebuild">rebuild</button></small></p>
+<script>
+const q = document.getElementById('q'), out = document.getElementById('out'), info = document.getElementById('info');
+const cache = new Map();   // browser-side cache: repeated prefixes cost no request
+let timer, latest = 0;
+function show(list) {
+  out.replaceChildren(...list.map(s => {
+    const li = document.createElement('li');
+    li.textContent = s.query;
+    li.onclick = () => { q.value = s.query; search(); };
+    return li;
+  }));
+}
+async function suggest() {
+  const prefix = q.value, mine = ++latest;
+  if (!prefix.trim()) return show([]);
+  let list = cache.get(prefix), from = 'browser cache';
+  if (!list) {
+    const t = performance.now();
+    const r = await fetch('/api/suggest?q=' + encodeURIComponent(prefix));
+    if (!r.ok) return;
+    list = (await r.json()).suggestions;
+    cache.set(prefix, list);
+    from = 'server, ' + (performance.now() - t).toFixed(1) + ' ms';
+  }
+  if (mine !== latest) return;   // a newer keystroke has overtaken this reply
+  show(list); info.textContent = from;
+}
+async function search() {
+  await fetch('/api/search', {method: 'POST', body: JSON.stringify({query: q.value})});
+  info.textContent = 'logged "' + q.value + '"';
+}
+q.oninput = () => { clearTimeout(timer); timer = setTimeout(suggest, 80); };  // debounce
+q.onkeydown = e => { if (e.key === 'Enter') search(); };
+document.getElementById('rebuild').onclick = async () => {
+  await fetch('/api/rebuild', {method: 'POST'}); cache.clear(); suggest();
+};
+</script>

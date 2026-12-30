@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Parlor chat prototype</title>
+<style>
+  body { font: 14px system-ui; max-width: 42rem; margin: 2rem auto; padding: 0 1rem }
+  #log { border: 1px solid #ccc; height: 20rem; overflow: auto; padding: .5rem; white-space: pre-wrap }
+</style>
+<h1>Parlor chat prototype</h1>
+<p>Each tab is one device. Open two tabs as different users. Users: ann, bob, cat. Channels: team (all three), ann-bob.</p>
+<p>User <input id="user" value="ann" size="8"> <button id="go">Connect</button> <span id="status"></span></p>
+<p>Channel <select id="channel"><option>team</option><option>ann-bob</option></select>
+   <input id="text" size="30" placeholder="message"> <button id="send">Send</button></p>
+<div id="log"></div>
+<p id="online"></p>
+<script>
+const $ = id => document.getElementById(id);
+let ws, beat, user, retry;
+const online = new Set();
+// Each tab is its own "device", with its own cursor kept in sessionStorage.
+const device = sessionStorage.device || (sessionStorage.device = "web-" + crypto.randomUUID().slice(0, 8));
+const say = text => { // textContent, never innerHTML: messages are untrusted
+  const line = document.createElement("div");
+  line.textContent = text;
+  $("log").append(line);
+  $("log").scrollTop = $("log").scrollHeight;
+};
+async function connect() {
+  clearTimeout(retry);
+  if (ws) { ws.onclose = null; ws.close(); clearInterval(beat); }
+  try {
+    const res = await fetch("/login?user=" + encodeURIComponent(user)); // ask service discovery
+    const info = await res.json();
+    if (!res.ok) throw new Error(info.error);
+    const since = sessionStorage["seq-" + user] || 0;
+    ws = new WebSocket(`${info.ws}?token=${encodeURIComponent(info.token)}&device=${device}&since=${since}`);
+  } catch (e) { say(e.message); retry = setTimeout(connect, 1000); return; }
+  ws.onmessage = ev => {
+    const f = JSON.parse(ev.data);
+    if (f.type === "ready") {
+      online.clear();
+      $("status").textContent = `${user} connected to ${f.server}`;
+      beat = setInterval(() => ws.send(JSON.stringify({type: "heartbeat"})), 2000);
+    } else if (f.type === "message") {
+      const m = f.entry;
+      say(`[${m.channel} #${m.id}] ${m.from}: ${m.body}`);
+      sessionStorage["seq-" + user] = m.seq;
+      ws.send(JSON.stringify({type: "ack", seq: m.seq}));
+    } else if (f.type === "presence") {
+      f.online ? online.add(f.user) : online.delete(f.user);
+      $("online").textContent = "Friends online: " + [...online].join(", ");
+    } else if (f.type === "error") say("error: " + f.error);
+  };
+  ws.onclose = () => {
+    clearInterval(beat);
+    $("status").textContent = "disconnected, asking discovery again";
+    retry = setTimeout(connect, 1000);
+  };
+}
+$("go").onclick = () => { user = $("user").value; $("log").textContent = ""; connect(); };
+function send() {
+  if (!ws || ws.readyState !== 1 || !$("text").value) return;
+  ws.send(JSON.stringify({type: "send", channel: $("channel").value, body: $("text").value, client_id: crypto.randomUUID()}));
+  $("text").value = "";
+}
+$("send").onclick = send;
+$("text").onkeydown = e => { if (e.key === "Enter") send(); };
+</script>

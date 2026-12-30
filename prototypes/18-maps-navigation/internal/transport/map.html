@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RoadWeaver</title>
+<style>body{font:14px sans-serif;margin:16px}canvas{border:1px solid #999;cursor:crosshair}</style>
+<h3>RoadWeaver (generated roads)</h3>
+<p>Click a start, click an end. Shift-click reports a jam there. Arrow keys pan, + and - zoom.</p>
+<canvas id="c" width="768" height="512"></canvas>
+<pre id="info"></pre>
+<script>
+const ctx=c.getContext('2d'), cache={}; let z=12, centre={lat:13.02,lon:77.6}, from=null, path=[];
+const wx=lon=>(lon+180)/360*256*2**z, wy=lat=>{const r=lat*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*256*2**z};
+const lonOf=x=>x/(256*2**z)*360-180, latOf=y=>Math.atan(Math.sinh(Math.PI*(1-2*y/(256*2**z))))*180/Math.PI;
+function draw(){ctx.clearRect(0,0,768,512);const ox=wx(centre.lon)-384, oy=wy(centre.lat)-256;
+ for(let x=Math.floor(ox/256);x*256<ox+768;x++)for(let y=Math.floor(oy/256);y*256<oy+512;y++){
+  const url=`/v1/tiles/${z}/${x}/${y}.svg`; let i=cache[url]; if(!i){i=cache[url]=new Image();i.onload=draw;i.src=url}
+  if(i.complete&&i.naturalWidth)ctx.drawImage(i,x*256-ox,y*256-oy)}
+ ctx.strokeStyle='#22c';ctx.lineWidth=4;ctx.beginPath();path.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](wx(p[1])-ox,wy(p[0])-oy));ctx.stroke()}
+function decode(s){let i=0,lat=0,lon=0,out=[];const next=()=>{let r=0,sh=0,b;do{b=s.charCodeAt(i++)-63;r|=(b&31)<<sh;sh+=5}while(b>=32);return r&1?~(r>>1):r>>1};
+ while(i<s.length){lat+=next();lon+=next();out.push([lat/1e5,lon/1e5])}return out}
+function show(j){info.textContent=JSON.stringify(j,(k,v)=>k==='polyline'?undefined:v,1);if(j.polyline){path=decode(j.polyline);draw()}}
+c.onclick=async e=>{const p={lon:lonOf(wx(centre.lon)-384+e.offsetX),lat:latOf(wy(centre.lat)-256+e.offsetY)};
+ if(e.shiftKey){show(await(await fetch(`/v1/incidents?lat=${p.lat}&lon=${p.lon}`,{method:'POST'})).json());
+  const t=await(await fetch('/v1/trip?user=browser')).json();if(t.polyline){path=decode(t.polyline);draw()}return}
+ if(!from){from=p;path=[];info.textContent='now click the destination';draw();return}
+ show(await(await fetch(`/v1/nav?user=browser&origin=${from.lat},${from.lon}&destination=${p.lat},${p.lon}`)).json());from=null};
+onkeydown=e=>{const d=50/(2**z)*1.4;
+ if(e.key==='+'&&z<16)z++;else if(e.key==='-'&&z>10)z--;else if(e.key==='ArrowUp')centre.lat+=d;else if(e.key==='ArrowDown')centre.lat-=d;
+ else if(e.key==='ArrowLeft')centre.lon-=d;else if(e.key==='ArrowRight')centre.lon+=d;else return;e.preventDefault();draw()};
+draw();
+</script>

@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WhereAbout map</title>
+<style>body{font:14px sans-serif;margin:16px}canvas{border:1px solid #999;background:#f6f6f0}</style>
+<h3>WhereAbout: open this page in two tabs, with different names</h3>
+<p>You: <input id="me" value="alice" size="8"> friend: <input id="fr" value="bob" size="8">
+<button id="go">connect</button> then click the map to "walk". The circle is the 5 mile radius.</p>
+<canvas id="c" width="600" height="600"></canvas>
+<pre id="log"></pre>
+<script>
+const C={lat:37.77,lon:-122.42}, SPAN=0.3, ctx=c.getContext('2d');
+let ws, mine={lat:C.lat,lon:C.lon}, others={};
+const xy=l=>[300+(l.lon-C.lon)/SPAN*600*0.79, 300-(l.lat-C.lat)/SPAN*600];
+function dot(l,color,name){const[x,y]=xy(l);ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,6,0,7);ctx.fill();ctx.fillText(name,x+9,y+4)}
+function draw(){ctx.clearRect(0,0,600,600);const[x,y]=xy(mine);ctx.beginPath();ctx.arc(x,y,8046.7/111195/SPAN*600,0,7);ctx.strokeStyle='#88f';ctx.stroke();
+ dot(mine,'#22c',me.value+' (you)');for(const u in others)dot(others[u].loc,'#c22',u+' '+Math.round(others[u].meters)+' m')}
+go.onclick=async()=>{
+ await fetch(`/v1/friends?user=${encodeURIComponent(me.value)}&friend=${encodeURIComponent(fr.value)}`,{method:'POST'});
+ if(ws)ws.close();others={};
+ ws=new WebSocket(`ws://${location.host}/ws?user=${encodeURIComponent(me.value)}&lat=${mine.lat}&lon=${mine.lon}`);
+ ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='friend')others[m.user]=m;if(m.type==='friend_gone')delete others[m.user];log.textContent=e.data+'\n'+log.textContent.slice(0,800);draw()};
+ draw()};
+c.onclick=e=>{mine={lat:C.lat-(e.offsetY-300)/600*SPAN,lon:C.lon+(e.offsetX-300)/600/0.79*SPAN};if(ws&&ws.readyState===1)ws.send(JSON.stringify(mine));draw()};
+setInterval(()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(mine))},5000);
+draw();
+</script>
